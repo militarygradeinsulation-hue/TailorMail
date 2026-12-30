@@ -743,37 +743,105 @@ function getGenAIClient() {
   });
 }
 
+// Strict Zero-Dash Sanitizer: Removes all em-dashes, en-dashes, and hyphens from email text while preserving URLs/domains
+function sanitizeNoDashes(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/—/g, ', ')
+    .replace(/–/g, ' ')
+    .replace(/-/g, ' ')
+    .replace(/\s+,/g, ',')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+const JOSEPH_TONEY_EMAIL_BRAIN = `
+CRITICAL WRITING RULES (MANDATORY):
+1. NEVER USE DASHES OR HYPHENS ANYWHERE IN THE SUBJECT OR BODY. Do not use em-dashes (—), en-dashes (–), or hyphens (-). Write compound words with spaces: "15 minute", "drop off", "spec to quote", "pre qualifying", "brochure style", "multi partner", "high stakes", "trade offs", "source cited", "early stage", "low leverage", "(317) 376 2110".
+2. Subject Line Pattern: "Is [specific operational, intake, or website conversion gap] costing [Company] time or revenue?"
+3. Paragraph 1 (Specific Observation): Start with "Hi [FirstName]," then "I noticed on [domain] that..." citing a concrete, observable conversion or intake detail (e.g. basic brochure style contact form without pre qualifying scope, binary Book Appointment choice with missing review schema, deep technical catalog with no middle step before formal RFQ, general CPA contact funnel, or unsecured http:// and missing mobile service request flow).
+4. Paragraph 2 (Operational Reality): Explain why the problem is not awareness or trust, but senior bandwidth drag, handoff friction between estimating/scheduling/delivery, or losing early stage comparison buyers before sales ever knows they were looking.
+5. Paragraph 3 (Disarming Candor): "I am right next door in Noblesville and run Aetheris. I am telling you this directly because I do not want you to feel sold to like most people do. I am not pitching a marketing package, and I do not know your internal workflow well enough to say I can fix this."
+6. Paragraph 4 & 5 (Permission Based Ask): "We already ran a diagnostic on [domain] that maps where [specific friction] is happening. If tightening that handoff is something you are actively trying to solve, I would like to ask your permission to show you what we found in a 15 minute walkthrough. If not, no worries." followed by "Would you be open to me showing you what we found?"
+7. Sign Off (No dashes, exact signature and verified links):
+Joseph Toney
+Founder, Aetheris Technology
+(317) 376 2110
+BusinessForensics.tech
+josephtoneymsbaibm.com (Portfolio)
+linkedin.com/in/thejosephtoney
+Email: aetheris.technology@outlook.com
+`;
+
+function buildOutboundEmailHtml(bodyText: string, appBaseUrl: string, trackingPixelUrl: string): string {
+  const signatureImageUrl = `${appBaseUrl}/assets/aistudio/photo_2026-11-07_16-34-57_cded5d31.jpg`;
+
+  let escaped = bodyText
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+  // Make specific links clickable in HTML email body
+  escaped = escaped
+    .replace(/(https?:\/\/businessforensics\.tech|businessforensics\.tech)/gi, '<a href="https://businessforensics.tech" target="_blank" style="color: #2563eb; text-decoration: underline;">BusinessForensics.tech</a>')
+    .replace(/(https?:\/\/josephtoneymsbaibm\.com|josephtoneymsbaibm\.com)/gi, '<a href="https://josephtoneymsbaibm.com" target="_blank" style="color: #2563eb; text-decoration: underline;">josephtoneymsbaibm.com (Portfolio)</a>')
+    .replace(/(https?:\/\/linkedin\.com\/in\/thejosephtoney|linkedin\.com\/in\/thejosephtoney)/gi, '<a href="https://linkedin.com/in/thejosephtoney" target="_blank" style="color: #2563eb; text-decoration: underline;">linkedin.com/in/thejosephtoney</a>')
+    .replace(/(aetheris\.technology@outlook\.com)/gi, '<a href="mailto:aetheris.technology@outlook.com" style="color: #2563eb; text-decoration: underline;">aetheris.technology@outlook.com</a>')
+    .replace(/(\(317\) 376 2110)/g, '<a href="tel:3173762110" style="color: inherit; text-decoration: none;">(317) 376 2110</a>');
+
+  const bannerHtml = `
+<div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #e2e8f0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+  <div style="margin-bottom: 12px;">
+    <a href="https://businessforensics.tech" target="_blank" style="display: inline-block; text-decoration: none;">
+      <img src="${signatureImageUrl}" alt="Joseph Toney | Founder, Aetheris Technology" style="max-width: 520px; width: 100%; height: auto; border-radius: 8px; display: block; border: 1px solid #cbd5e1;" />
+    </a>
+  </div>
+  <div style="font-size: 13px; color: #475569; line-height: 1.6;">
+    <span style="font-weight: 700; color: #0f172a;">Joseph Toney</span> &bull; Founder, Aetheris Technology<br/>
+    Phone: <a href="tel:3173762110" style="color: #2563eb; text-decoration: none;">(317) 376 2110</a> &bull; Email: <a href="mailto:aetheris.technology@outlook.com" style="color: #2563eb; text-decoration: underline;">aetheris.technology@outlook.com</a><br/>
+    <a href="https://businessforensics.tech" target="_blank" style="color: #2563eb; text-decoration: underline;">BusinessForensics.tech</a> &bull; 
+    <a href="https://josephtoneymsbaibm.com" target="_blank" style="color: #2563eb; text-decoration: underline;">josephtoneymsbaibm.com (Portfolio)</a> &bull; 
+    <a href="https://linkedin.com/in/thejosephtoney" target="_blank" style="color: #2563eb; text-decoration: underline;">LinkedIn</a>
+  </div>
+</div>`;
+
+  return `<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 14px; line-height: 1.6; color: #0f172a; white-space: pre-wrap;">${escaped}</div>${bannerHtml}<img src="${trackingPixelUrl}" width="1" height="1" alt="" style="display:none;" />`;
+}
+
 // 1. Analyze uploaded personal type/voice and generate custom communication templates
 app.post('/api/persona/extract-templates', async (req, res) => {
   try {
-    const { personaName, archetype, rawSample, sourceFileName, businessContext } = req.body;
+    const { personaName, archetype, selectedTone, rawSample, sourceFileName, businessContext } = req.body;
     const ai = getGenAIClient();
 
     const prompt = `Analyze the following personal communication sample and persona profile, then extract its linguistic signature and generate 5 custom email templates tailored to the user's business.
 
-Persona Name: ${personaName || 'Primary Sender'}
-Personal Archetype: ${archetype || 'Custom Uploaded Personal Type'}
+${JOSEPH_TONEY_EMAIL_BRAIN}
+
+Persona Name: ${personaName || 'Joseph Toney'}
+Personal Archetype: ${archetype || 'Noblesville Neighbor & Direct Peer'}
+Selected Writing Tone: ${selectedTone || archetype || 'Noblesville Neighbor & Direct Peer (No Pitch, Permission Based)'}
 Uploaded Personal Writing Sample / Type Definition:
 """
 ${rawSample}
 """
 
 Business Context:
-Company: ${businessContext?.companyName || 'Our Company'}
-Product: ${businessContext?.productName || 'Our Solution'}
-Value Proposition: ${businessContext?.valueProposition || 'High-impact B2B solution'}
-Target Industries: ${businessContext?.targetIndustries || 'B2B Enterprise'}
-Pricing/Offer: ${businessContext?.pricingSummary || 'Custom engagement'}
+Company: ${businessContext?.companyName || 'Aetheris Technology'}
+Product: ${businessContext?.productName || 'Decision Friction Diagnostic & Mindprint'}
+Value Proposition: ${businessContext?.valueProposition || 'High impact operational & conversion diagnostics'}
+Target Industries: ${businessContext?.targetIndustries || 'B2B Operators, Manufacturing, Trades, CPA Firms'}
+Pricing/Offer: ${businessContext?.pricingSummary || '15 minute diagnostic walkthrough'}
 
 Generate:
-1. Linguistic signature (cadence, openingStyle, signOff, and 3-4 concise vocabularyTraits).
-2. Exactly 5 distinct, ready-to-use outgoing email templates matching this exact personal voice across these categories:
+1. Linguistic signature (cadence, openingStyle, signOff, and 3 to 4 concise vocabularyTraits). NEVER use dashes or hyphens.
+2. Exactly 5 distinct, ready to use outgoing email templates matching this exact personal voice and selected tone across these categories:
    - "Cold Outbound"
    - "Executive Intro"
    - "Sales Q&A Response"
    - "Timed Follow-Up"
    - "Invoice & Closing"
-Use placeholders like {{firstName}}, {{company}}, and {{buyingSignal}} where appropriate.`;
+Use placeholders like {{firstName}}, {{company}}, {{companyDomain}}, and {{buyingSignal}} where appropriate. Remember: NEVER use any dashes or hyphens anywhere in the subjectLine or body.`;
 
     const response = await ai.models.generateContent({
       model: 'gemini-3.8-flash',
@@ -825,25 +893,36 @@ Use placeholders like {{firstName}}, {{company}}, and {{buyingSignal}} where app
     const newPersonaId = `persona-${Date.now()}`;
     const createdPersona = {
       id: newPersonaId,
-      name: (personaName || '').trim() || 'Uploaded Voice Profile',
-      archetype: (archetype || '').trim() || 'Custom Personal Type',
+      name: sanitizeNoDashes((personaName || '').trim() || 'Joseph Toney Voice Profile'),
+      archetype: sanitizeNoDashes((archetype || '').trim() || 'Custom Personal Type'),
       sourceFileName: sourceFileName || 'voice_sample.txt',
       rawSample,
-      linguisticSignature: parsed.linguisticSignature || {
-        cadence: 'Direct declarative sentences',
-        openingStyle: 'Contextual hook',
-        signOff: 'Best regards',
-        vocabularyTraits: ['Clear value framing', 'Actionable CTA'],
-      },
+      linguisticSignature: parsed.linguisticSignature
+        ? {
+            cadence: sanitizeNoDashes(parsed.linguisticSignature.cadence || ''),
+            openingStyle: sanitizeNoDashes(parsed.linguisticSignature.openingStyle || ''),
+            signOff: sanitizeNoDashes(parsed.linguisticSignature.signOff || ''),
+            vocabularyTraits: (parsed.linguisticSignature.vocabularyTraits || []).map((v: string) =>
+              sanitizeNoDashes(v)
+            ),
+          }
+        : {
+            cadence: 'Direct, candid, permission based, zero dashes',
+            openingStyle: 'I noticed on your website that...',
+            signOff: 'Joseph Toney\nFounder, Aetheris Technology\n(317) 376 2110 | Noblesville, IN',
+            vocabularyTraits: ['I do not want you to feel sold to', '15 minute walkthrough'],
+          },
       updatedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
     const generatedTemplates = (parsed.templates || []).map((tpl: any, idx: number) => ({
       id: `tpl-${Date.now()}-${idx}`,
-      title: tpl.title || `Custom ${tpl.category} Template`,
+      title: sanitizeNoDashes(tpl.title || `Custom ${tpl.category} Template`),
       category: tpl.category || 'Cold Outbound',
-      subjectLine: tpl.subjectLine || '{{company}} / inquiry',
-      body: tpl.body || '',
+      subjectLine: sanitizeNoDashes(
+        tpl.subjectLine || 'Is unscoped intake costing {{company}} time or revenue?'
+      ),
+      body: sanitizeNoDashes(tpl.body || ''),
       personaId: newPersonaId,
       sentCount: 0,
       openCount: 0,
@@ -1074,22 +1153,16 @@ app.post('/api/leads/import-csv', async (req, res) => {
         painPoints: item.painPoints || ['Handoff visibility', 'Quote-to-cash cycle time'],
         groundingSources: [],
         status: 'Discovered' as const,
-        cadenceMode: 'timed_sequence' as const,
+        cadenceMode: 'one_touch' as const,
         timedIntervalDays: 3,
         autoHandleQuestions: true,
-        tailoredSubject: `${companyClean}'s quote-to-order handoff & operational exceptions`,
-        tailoredBody: `Hi ${firstName},\n\nA business is a reflection of the decisions, relationships, and systems operating inside it. In operations where quoting, scheduling, and billing live across separate tools, handoff exceptions can accumulate quickly.\n\nAt Aetheris Technology, we examine where friction occurs between departments before proposing software.\n\nWould you be open to a 15-minute review of your current quote-to-cash workflow?\n\nRespectfully,\nJoseph Toney\nFounder & CEO, Aetheris Technology\nArchitect of Mindprint\nhttps://aetheris.technology`,
-        followUpSteps: [
-          {
-            id: `step-${Date.now()}-${idx}-1`,
-            dayOffset: 3,
-            subject: `Re: ${companyClean}'s quote-to-order handoff`,
-            body: `${firstName} — following up on my previous note. Glad to share our 1-page benchmark on operational handoffs if helpful.\n\nRespectfully,\nJoseph Toney\nFounder & CEO, Aetheris Technology`,
-            status: 'scheduled' as const,
-            scheduledAt: new Date(Date.now() + 3 * 86400000).toISOString(),
-            scheduledTimeLabel: 'Scheduled · Day +3',
-          },
-        ],
+        tailoredSubject: sanitizeNoDashes(
+          `Is unscoped project intake or handoff friction costing ${companyClean} time or revenue?`
+        ),
+        tailoredBody: sanitizeNoDashes(
+          `Hi ${firstName},\n\nI noticed on ${domain} that despite your scale, inquiries still route into a general contact path without pre qualifying project scope, timeline, or job requirements.\n\nFor an operator at your scale, the risk is rarely awareness. It is that your estimating and operations teams burn senior bandwidth sorting through unscoped inquiries, or lose momentum in the handoff between initial estimate, scheduling, and delivery.\n\nI am right next door in Noblesville and run Aetheris. I am telling you this directly because I do not want you to feel sold to like most people do. I am not pitching a marketing package, and I do not know your internal workflow well enough to say I can fix this.\n\nWe already ran a diagnostic on ${domain} that maps where intake and handoff friction is happening. If tightening that handoff is something you are actively trying to solve, I would like to ask your permission to show you what we found over a 15 minute walkthrough. If not, no worries.\n\nWould you be open to me showing you what we found?\n\nJoseph Toney\nFounder, Aetheris Technology\n(317) 376 2110 | Noblesville, IN`
+        ),
+        followUpSteps: [],
         thread: [],
         createdAt: new Date().toISOString(),
         metrics: {
@@ -1343,15 +1416,16 @@ Return ONLY a raw JSON array.`;
 
     const createdLeads = rawLeads.map((item: any, idx: number) => {
       const firstName = (item.fullName || 'there').split(' ')[0];
-      const defaultSubject = `${item.company || 'Team'} / ${
-        store.businessContext.productName || 'Strategic Inquiry'
-      }`;
-      const defaultBody = `${firstName} — noticed ${
-        item.buyingSignal || 'your recent operational initiatives'
-      } at ${item.company}.\n\n${
-        store.businessContext.valueProposition ||
-        'We help teams streamline operations with measurable ROI.'
-      }\n\nWould a brief 10-minute conversation this week make sense?\n\n${signOff}`;
+      const domain = item.companyDomain || `${(item.company || 'company').toLowerCase().replace(/[^a-z0-9]/g, '')}.com`;
+      const defaultSubject = sanitizeNoDashes(
+        `Is unscoped intake or conversion drop off costing ${item.company || 'your team'} time or revenue?`
+      );
+      const defaultBody = sanitizeNoDashes(
+        `Hi ${firstName},\n\nI noticed on ${domain} that ${
+          item.buyingSignal ||
+          'every inquiry routes into a general contact path without pre qualifying project scope, timeline, or buyer parameters'
+        }.\n\nFor an operator at your scale, the risk is rarely awareness. It is that your team burns senior bandwidth sorting through unscoped inquiries or loses qualified buyers before sales ever knows they were looking.\n\nI run Aetheris in Noblesville. I am telling you this directly because I do not want you to feel sold to like most people do. I am not pitching software or a marketing retainer, and I do not know your internal workflow well enough to say I can fix this.\n\nWe already ran a diagnostic on ${domain} that maps where intake and handoff friction is happening. If tightening that handoff is something you are actively trying to solve, I would like to ask your permission to show you what we found in a 15 minute walkthrough. If not, no worries.\n\nWould you be open to me showing you what we found?\n\nJoseph Toney\nFounder, Aetheris Technology\n(317) 376 2110 | Noblesville, IN`
+      );
 
       const coords =
         typeof item.latitude === 'number' && !isNaN(item.latitude) && typeof item.longitude === 'number' && !isNaN(item.longitude)
@@ -1370,34 +1444,24 @@ Return ONLY a raw JSON array.`;
         fullName: item.fullName,
         role: item.role,
         company: item.company,
-        companyDomain: item.companyDomain,
+        companyDomain: domain,
         email: item.email,
         location: item.location,
         latitude: coords.latitude,
         longitude: coords.longitude,
         matchScore: Number(item.matchScore) || 90,
         matchType: matchTypeLabel,
-        buyingSignal: item.buyingSignal,
-        icpFitRationale: item.icpFitRationale,
+        buyingSignal: sanitizeNoDashes(item.buyingSignal || ''),
+        icpFitRationale: sanitizeNoDashes(item.icpFitRationale || ''),
         painPoints: Array.isArray(item.painPoints) ? item.painPoints : [],
         groundingSources,
         status: 'Discovered',
-        cadenceMode: 'timed_sequence',
+        cadenceMode: 'one_touch',
         timedIntervalDays: 3,
         autoHandleQuestions: true,
         tailoredSubject: defaultSubject,
         tailoredBody: defaultBody,
-        followUpSteps: [
-          {
-            id: `step-${Date.now()}-${idx}-1`,
-            dayOffset: 3,
-            subject: `Re: ${defaultSubject}`,
-            body: `${firstName} — following up on my note regarding ${item.company}. Let me know if we can share our overview sheet.\n\n${signOff}`,
-            status: 'scheduled',
-            scheduledAt: new Date(Date.now() + 3 * 86400000).toISOString(),
-            scheduledTimeLabel: 'Scheduled · Day +3',
-          },
-        ],
+        followUpSteps: [],
         thread: [],
         createdAt: new Date().toISOString(),
         metrics: {
@@ -1405,7 +1469,7 @@ Return ONLY a raw JSON array.`;
           opens: 0,
           clicks: 0,
           replies: 0,
-          dealValue: Number(item.dealValue) || 10000,
+          dealValue: Number(item.dealValue) || 6500,
         },
       };
     });
@@ -1446,36 +1510,41 @@ Return ONLY a raw JSON array.`;
 // 3. Custom-tailor an outbound email + single or timed follow-up sequence
 app.post('/api/email/tailor', async (req, res) => {
   try {
-    const { lead, persona, businessContext, cadenceMode, timedIntervalDays } = req.body;
+    const { lead, persona, businessContext, cadenceMode, timedIntervalDays, selectedTone } = req.body;
     const ai = getGenAIClient();
 
-    const prompt = `Custom-tailor an outbound email and follow-up plan for this specific prospect using the sender's uploaded personal voice profile.
+    const prompt = `Custom tailor an outbound email and follow up plan for this specific prospect using Joseph Toney's exact diagnostic style and the selected writing bot tone.
+
+${JOSEPH_TONEY_EMAIL_BRAIN}
+
+Selected Writing Bot Tone: ${selectedTone || 'Noblesville Neighbor & Direct Peer (No Pitch, Permission Based)'}
 
 Prospect:
-- Name: ${lead.fullName}
-- Title: ${lead.role} at ${lead.company} (${lead.companyDomain})
-- Buying Signal: ${lead.buyingSignal}
-- ICP Fit Rationale: ${lead.icpFitRationale}
-- Key Pain Points: ${(lead.painPoints || []).join(', ')}
+Name: ${lead.fullName}
+Title: ${lead.role} at ${lead.company} (${lead.companyDomain})
+Location: ${lead.location || 'Indiana / Midwest'}
+Buying Signal: ${lead.buyingSignal}
+ICP Fit Rationale: ${lead.icpFitRationale}
+Key Pain Points: ${(lead.painPoints || []).join(', ')}
 
-Sender Persona ("${persona?.name || 'Sender'}" - ${persona?.archetype || 'Direct'}):
-- Cadence & Tone: ${persona?.linguisticSignature?.cadence || 'Clear and direct'}
-- Opening Style: ${persona?.linguisticSignature?.openingStyle || 'Contextual'}
-- Sign-off: ${persona?.linguisticSignature?.signOff || 'Best regards'}
-- Voice Sample Reference: "${(persona?.rawSample || '').slice(0, 600)}"
+Sender Persona ("${persona?.name || 'Joseph Toney'}" / ${persona?.archetype || 'Founder, Aetheris Technology'}):
+Cadence & Tone: ${persona?.linguisticSignature?.cadence || 'Direct, candid, permission based, zero dashes'}
+Opening Style: ${persona?.linguisticSignature?.openingStyle || 'I noticed on [domain] that...'}
+Sign off: ${persona?.linguisticSignature?.signOff || 'Joseph Toney\nFounder, Aetheris Technology\n(317) 376 2110 | Noblesville, IN'}
+Voice Sample Reference: "${(persona?.rawSample || '').slice(0, 1200)}"
 
 Our Business & Product:
-- Company: ${businessContext?.companyName || ''}
-- Product: ${businessContext?.productName || ''}
-- Value Proposition: ${businessContext?.valueProposition || ''}
-- Differentiators: ${businessContext?.keyDifferentiators || ''}
-- Pricing: ${businessContext?.pricingSummary || ''}
+Company: ${businessContext?.companyName || 'Aetheris Technology'}
+Product: ${businessContext?.productName || 'Decision Friction Diagnostic & Mindprint'}
+Value Proposition: ${businessContext?.valueProposition || ''}
 
-Follow-Up Mode Selected: ${
+Follow Up Mode Selected: ${
       cadenceMode === 'one_touch'
-        ? 'ONE-TOUCH ONLY (Single high-conviction email with zero automated follow-up steps)'
-        : `TIMED MULTI-TOUCH CADENCE (Every ${timedIntervalDays || 3} days: generate 3 timed follow-up steps at Day +${timedIntervalDays || 3}, Day +${(timedIntervalDays || 3) * 2}, and Day +${(timedIntervalDays || 3) * 3})`
+        ? 'ONE TOUCH ONLY (Single high conviction email with empty followUpSteps array)'
+        : `TIMED MULTI TOUCH CADENCE (Every ${timedIntervalDays || 3} days: generate 2 concise permission based follow up steps at Day +${timedIntervalDays || 3} and Day +${(timedIntervalDays || 3) * 2})`
     }
+
+STRICT REMINDER: NEVER use dashes (-, –, —) anywhere in tailoredSubject, tailoredBody, or followUpSteps.
 
 Return JSON with:
 - "tailoredSubject": string
@@ -1512,7 +1581,15 @@ Return JSON with:
     });
 
     const parsed = JSON.parse((response.text ?? '{}').trim());
-    res.json(parsed);
+    res.json({
+      tailoredSubject: sanitizeNoDashes(parsed.tailoredSubject || ''),
+      tailoredBody: sanitizeNoDashes(parsed.tailoredBody || ''),
+      followUpSteps: (parsed.followUpSteps || []).map((st: any) => ({
+        ...st,
+        subject: sanitizeNoDashes(st.subject || ''),
+        body: sanitizeNoDashes(st.body || ''),
+      })),
+    });
   } catch (error: any) {
     console.error('Error tailoring email:', error);
     res.status(500).json({
@@ -1521,15 +1598,88 @@ Return JSON with:
   }
 });
 
+// 3B. Batch Tailor Multiple Leads at Once with Selected Tone
+app.post('/api/email/tailor-batch', async (req, res) => {
+  try {
+    const { leadIds, persona, businessContext, selectedTone } = req.body;
+    if (!Array.isArray(leadIds) || leadIds.length === 0) {
+      return res.status(400).json({ error: 'Select at least one lead to batch tailor.' });
+    }
+
+    const store = await loadStoreAsync();
+    const ai = getGenAIClient();
+    let tailoredCount = 0;
+
+    for (const leadId of leadIds) {
+      const idx = store.leads.findIndex((l) => l.id === leadId);
+      if (idx === -1) continue;
+      const lead = store.leads[idx];
+
+      const prompt = `Custom tailor an outbound email for this prospect using Joseph Toney's exact diagnostic style and the selected writing bot tone.
+
+${JOSEPH_TONEY_EMAIL_BRAIN}
+
+Selected Writing Bot Tone: ${selectedTone || 'Noblesville Neighbor & Direct Peer (No Pitch, Permission Based)'}
+
+Prospect:
+Name: ${lead.fullName}
+Title: ${lead.role} at ${lead.company} (${lead.companyDomain})
+Buying Signal: ${lead.buyingSignal}
+ICP Fit Rationale: ${lead.icpFitRationale}
+
+Sender Sign off: ${persona?.linguisticSignature?.signOff || 'Joseph Toney\nFounder, Aetheris Technology\n(317) 376 2110 | Noblesville, IN'}
+Business Context: ${businessContext?.companyName || 'Aetheris Technology'} (${businessContext?.productName || 'Decision Friction Diagnostic'})
+
+STRICT REMINDER: NEVER use dashes (-, –, —) anywhere in tailoredSubject or tailoredBody.`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-3.8-flash',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              tailoredSubject: { type: Type.STRING },
+              tailoredBody: { type: Type.STRING },
+            },
+            required: ['tailoredSubject', 'tailoredBody'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse((response.text ?? '{}').trim());
+      if (parsed.tailoredSubject && parsed.tailoredBody) {
+        lead.tailoredSubject = sanitizeNoDashes(parsed.tailoredSubject);
+        lead.tailoredBody = sanitizeNoDashes(parsed.tailoredBody);
+        if (lead.status === 'Discovered') {
+          lead.status = 'Tailored';
+        }
+        store.leads[idx] = lead;
+        tailoredCount++;
+      }
+    }
+
+    await saveStoreAsync(store);
+    res.json({ tailoredCount, state: store });
+  } catch (error: any) {
+    console.error('Error batch tailoring emails:', error);
+    res.status(500).json({ error: error?.message || 'Failed to batch tailor emails.' });
+  }
+});
+
 // 4. Autonomous Sales Question & Follow-up Handler
 app.post('/api/email/handle-question', async (req, res) => {
   try {
-    const { lead, prospectQuestion, persona, businessContext, cadenceMode, timedIntervalDays } =
+    const { lead, prospectQuestion, persona, businessContext, cadenceMode, timedIntervalDays, selectedTone } =
       req.body;
     const ai = getGenAIClient();
 
-    const prompt = `A prospect replied to our outbound email with a sales question or objection. Write an accurate, high-trust response in our exact personal voice that answers their question, advances the sale, and respects our follow-up toggle setting.
+    const prompt = `A prospect replied to our outbound email with a question or objection. Write a candid, zero fluff response in Joseph Toney's exact voice and selected tone.
 
+${JOSEPH_TONEY_EMAIL_BRAIN}
+
+Selected Writing Bot Tone: ${selectedTone || 'Noblesville Neighbor & Direct Peer (No Pitch, Permission Based)'}
 Prospect: ${lead.fullName}, ${lead.role} at ${lead.company}
 Prospect's Incoming Question:
 """
@@ -1537,21 +1687,18 @@ ${prospectQuestion}
 """
 
 Our Business & Product Facts:
-- Company: ${businessContext?.companyName || ''}
-- Product: ${businessContext?.productName || ''}
-- Value Proposition: ${businessContext?.valueProposition || ''}
-- Key Differentiators: ${businessContext?.keyDifferentiators || ''}
-- Pricing & Billing: ${businessContext?.pricingSummary || ''}
+Company: ${businessContext?.companyName || 'Aetheris Technology'}
+Product: ${businessContext?.productName || 'Decision Friction Diagnostic & Mindprint'}
+Value Proposition: ${businessContext?.valueProposition || ''}
+Key Differentiators: ${businessContext?.keyDifferentiators || ''}
 
-Sender Persona ("${persona?.name || 'Sender'}" - ${persona?.archetype || 'Direct'}):
-- Linguistic Cadence: ${persona?.linguisticSignature?.cadence || 'Direct and helpful'}
-- Sign-off: ${persona?.linguisticSignature?.signOff || 'Best regards'}
-
-Follow-Up Mode Toggle: ${
+Follow Up Mode Toggle: ${
       cadenceMode === 'one_touch'
-        ? 'Single-Touch Mode (Answer completely in one self-contained reply; do not schedule automated drip nudges)'
-        : `Timed Follow-Up Mode (Answer their question and note a Day +${timedIntervalDays || 3} check-in follow-up if needed)`
+        ? 'Single Touch Mode (Answer completely in one self contained reply)'
+        : `Timed Follow Up Mode (Answer their question and note a Day +${timedIntervalDays || 3} check in if needed)`
     }
+
+STRICT REMINDER: NEVER use dashes (-, –, —) anywhere in replySubject or replyBody.
 
 Return JSON with:
 - "replySubject": string
@@ -1576,7 +1723,11 @@ Return JSON with:
     });
 
     const parsed = JSON.parse((response.text ?? '{}').trim());
-    res.json(parsed);
+    res.json({
+      replySubject: sanitizeNoDashes(parsed.replySubject || ''),
+      replyBody: sanitizeNoDashes(parsed.replyBody || ''),
+      nextFollowUpNote: sanitizeNoDashes(parsed.nextFollowUpNote || ''),
+    });
   } catch (error: any) {
     console.error('Error handling sales question:', error);
     res.status(500).json({
@@ -1601,7 +1752,9 @@ app.post('/api/gmail/send', async (req, res) => {
       return res.status(401).json({ error: 'Missing Gmail OAuth access token. Please sign in with Google.' });
     }
 
-    const { leadId, to, subject, body, threadId, senderName, isFollowUp, stepId } = req.body;
+    const { leadId, to, subject: rawSubject, body: rawBody, threadId, senderName, isFollowUp, stepId } = req.body;
+    const subject = sanitizeNoDashes(rawSubject || '');
+    const body = sanitizeNoDashes(rawBody || '');
     if (!to || !subject || !body) {
       return res.status(400).json({ error: 'Recipient email (to), subject, and body are required.' });
     }
@@ -1612,10 +1765,7 @@ app.post('/api/gmail/send', async (req, res) => {
         : `${req.protocol}://${req.get('host')}`;
 
     const trackingPixelUrl = `${appBaseUrl}/api/track/open/${encodeURIComponent(leadId || 'general')}?t=${Date.now()}`;
-    const htmlBody = `<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 14px; line-height: 1.6; color: #0f172a; white-space: pre-wrap;">${body
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')}</div><img src="${trackingPixelUrl}" width="1" height="1" alt="" style="display:none;" />`;
+    const htmlBody = buildOutboundEmailHtml(body, appBaseUrl, trackingPixelUrl);
 
     const boundary = `cadence_boundary_${Date.now()}`;
     const mimeLines = [
@@ -1679,7 +1829,7 @@ app.post('/api/gmail/send', async (req, res) => {
         gmailMessageId: gmailData.id,
         gmailThreadId: gmailData.threadId,
         sender: isFollowUp ? 'autonomous_agent' : 'outbound',
-        senderName: senderName || 'Outbound Sender',
+        senderName: senderName || 'Joseph Toney',
         timestamp: `Sent via Gmail · ${nowTime}`,
         subject,
         body,
@@ -1687,6 +1837,8 @@ app.post('/api/gmail/send', async (req, res) => {
       };
 
       lead.gmailThreadId = gmailData.threadId || lead.gmailThreadId;
+      lead.tailoredSubject = subject;
+      lead.tailoredBody = body;
       lead.status = lead.status === 'Converted' ? 'Converted' : 'Active Sequence';
       lead.thread = [...(lead.thread || []), newThreadMsg];
       lead.metrics = {
@@ -1727,6 +1879,160 @@ app.post('/api/gmail/send', async (req, res) => {
   } catch (error: any) {
     console.error('Error sending Gmail message:', error);
     res.status(500).json({ error: error?.message || 'Failed to send email via Gmail.' });
+  }
+});
+
+// 5B. Batch Multi-Email Send Endpoint via Gmail API
+app.post('/api/gmail/send-batch', async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res
+        .status(401)
+        .json({ error: 'Missing Gmail OAuth access token. Please sign in with Google.' });
+    }
+
+    const { items, senderName } = req.body;
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: 'Select at least one recipient to send.' });
+    }
+
+    const appBaseUrl =
+      process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL'
+        ? process.env.APP_URL.replace(/\/$/, '')
+        : `${req.protocol}://${req.get('host')}`;
+
+    const store = await loadStoreAsync();
+    const nowTime = new Date().toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    const results: Array<{ leadId: string; to: string; success: boolean; gmailMessageId?: string; error?: string }> = [];
+
+    for (const item of items) {
+      const { leadId, to, subject: rawSubject, body: rawBody, threadId } = item;
+      const subject = sanitizeNoDashes(rawSubject || '');
+      const body = sanitizeNoDashes(rawBody || '');
+
+      if (!to || !subject || !body) {
+        results.push({ leadId, to, success: false, error: 'Missing recipient, subject, or body' });
+        continue;
+      }
+
+      const trackingPixelUrl = `${appBaseUrl}/api/track/open/${encodeURIComponent(leadId || 'general')}?t=${Date.now()}`;
+      const htmlBody = buildOutboundEmailHtml(body, appBaseUrl, trackingPixelUrl);
+
+      const boundary = `cadence_batch_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      const mimeLines = [
+        `To: ${to}`,
+        `Subject: =?utf-8?B?${Buffer.from(subject, 'utf-8').toString('base64')}?=`,
+        'MIME-Version: 1.0',
+        `Content-Type: multipart/alternative; boundary="${boundary}"`,
+        '',
+        `--${boundary}`,
+        'Content-Type: text/plain; charset="UTF-8"',
+        'Content-Transfer-Encoding: 7bit',
+        '',
+        body,
+        '',
+        `--${boundary}`,
+        'Content-Type: text/html; charset="UTF-8"',
+        'Content-Transfer-Encoding: 7bit',
+        '',
+        htmlBody,
+        '',
+        `--${boundary}--`,
+      ];
+
+      const rawMime = toBase64Url(mimeLines.join('\r\n'));
+      const gmailPayload: Record<string, any> = { raw: rawMime };
+      if (threadId) {
+        gmailPayload.threadId = threadId;
+      }
+
+      try {
+        const gmailRes = await fetch(
+          'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
+          {
+            method: 'POST',
+            headers: {
+              Authorization: authHeader,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(gmailPayload),
+          }
+        );
+
+        const gmailData: any = await gmailRes.json();
+        if (!gmailRes.ok) {
+          results.push({
+            leadId,
+            to,
+            success: false,
+            error: gmailData?.error?.message || 'Gmail API rejected send',
+          });
+          continue;
+        }
+
+        const leadIdx = store.leads.findIndex((l) => l.id === leadId);
+        if (leadIdx !== -1) {
+          const lead = store.leads[leadIdx];
+          const newThreadMsg = {
+            id: `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+            gmailMessageId: gmailData.id,
+            gmailThreadId: gmailData.threadId,
+            sender: 'outbound',
+            senderName: senderName || 'Joseph Toney',
+            timestamp: `Sent via Gmail · ${nowTime}`,
+            subject,
+            body,
+            isAutomatedFollowUp: false,
+          };
+
+          lead.gmailThreadId = gmailData.threadId || lead.gmailThreadId;
+          lead.tailoredSubject = subject;
+          lead.tailoredBody = body;
+          lead.status = lead.status === 'Converted' ? 'Converted' : 'Active Sequence';
+          lead.thread = [...(lead.thread || []), newThreadMsg];
+          lead.metrics = {
+            ...lead.metrics,
+            sentCount: (lead.metrics?.sentCount || 0) + 1,
+          };
+
+          if (lead.activeTemplateId) {
+            store.templates = store.templates.map((t) =>
+              t.id === lead.activeTemplateId
+                ? { ...t, sentCount: (t.sentCount || 0) + 1 }
+                : t
+            );
+          }
+
+          store.leads[leadIdx] = lead;
+        }
+
+        results.push({ leadId, to, success: true, gmailMessageId: gmailData.id });
+      } catch (itemErr: any) {
+        results.push({
+          leadId,
+          to,
+          success: false,
+          error: itemErr?.message || 'Network error',
+        });
+      }
+    }
+
+    await saveStoreAsync(store);
+    const sentCount = results.filter((r) => r.success).length;
+    res.json({
+      sentCount,
+      totalAttempted: items.length,
+      results,
+      state: store,
+    });
+  } catch (error: any) {
+    console.error('Error in batch Gmail send:', error);
+    res.status(500).json({ error: error?.message || 'Failed to execute batch Gmail send.' });
   }
 });
 

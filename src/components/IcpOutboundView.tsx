@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  Eye,
   Globe,
   Inbox,
   Loader2,
@@ -33,6 +34,92 @@ import {
 } from '../types';
 import { LeadLocationsMap } from './LeadLocationsMap';
 import { IcpStrategyModal } from './IcpStrategyModal';
+import { WRITING_BOT_TONE_PRESETS } from './PersonaTemplatesView';
+
+export const JOSEPH_TONEY_SIGNATURE = `Joseph Toney
+Founder, Aetheris Technology
+(317) 376 2110
+BusinessForensics.tech
+josephtoneymsbaibm.com (Portfolio)
+linkedin.com/in/thejosephtoney
+Email: aetheris.technology@outlook.com`;
+
+export type LeadLifecycleStatus = 'replied' | 'opened' | 'contacted' | 'uncontacted';
+
+export interface LeadStatusInfo {
+  key: LeadLifecycleStatus;
+  label: string;
+  shortLabel: string;
+  pillClasses: string;
+  dotColor: string;
+  detail: string;
+}
+
+export function getLeadStatusInfo(lead: Lead): LeadStatusInfo {
+  const hasReplied =
+    (lead.metrics?.replies || 0) > 0 ||
+    lead.status === 'Question Received' ||
+    (lead.thread || []).some((m) => m.sender === 'prospect');
+
+  if (hasReplied) {
+    const replies =
+      lead.metrics?.replies ||
+      (lead.thread || []).filter((m) => m.sender === 'prospect').length ||
+      1;
+    return {
+      key: 'replied',
+      label: `Replied (${replies})`,
+      shortLabel: 'Replied',
+      pillClasses:
+        'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/90 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 font-bold',
+      dotColor: 'bg-emerald-500',
+      detail: `${replies} prospect response or question received`,
+    };
+  }
+
+  const hasOpened =
+    (lead.metrics?.opens || 0) > 0 || Boolean(lead.metrics?.lastOpenedAt);
+  if (hasOpened) {
+    const opens = lead.metrics?.opens || 1;
+    return {
+      key: 'opened',
+      label: `Opened (${opens}x)`,
+      shortLabel: 'Opened',
+      pillClasses:
+        'bg-cyan-100 text-cyan-800 dark:bg-cyan-950/90 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-700 font-bold',
+      dotColor: 'bg-cyan-500',
+      detail: `Email opened ${opens} time${opens > 1 ? 's' : ''}`,
+    };
+  }
+
+  const hasContacted =
+    (lead.metrics?.sentCount || 0) > 0 ||
+    (lead.thread || []).some(
+      (m) => m.sender === 'outbound' || m.sender === 'autonomous_agent'
+    );
+  if (hasContacted) {
+    const sentCount = lead.metrics?.sentCount || 1;
+    return {
+      key: 'contacted',
+      label: `Contacted (${sentCount})`,
+      shortLabel: 'Contacted',
+      pillClasses:
+        'bg-blue-100 text-blue-800 dark:bg-blue-950/90 dark:text-blue-300 border border-blue-300 dark:border-blue-700 font-bold',
+      dotColor: 'bg-blue-500',
+      detail: `${sentCount} outbound email${sentCount > 1 ? 's' : ''} sent`,
+    };
+  }
+
+  return {
+    key: 'uncontacted',
+    label: 'Not Contacted',
+    shortLabel: 'Uncontacted',
+    pillClasses:
+      'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-300 dark:border-slate-700 font-medium',
+    dotColor: 'bg-slate-400',
+    detail: 'No emails sent yet · Ready to contact',
+  };
+}
 
 interface IcpOutboundViewProps {
   leads: Lead[];
@@ -43,7 +130,6 @@ interface IcpOutboundViewProps {
   activePersona: PersonaProfile | null;
   businessContext: BusinessContext;
   selectedTemplate: EmailTemplate | null;
-  onConvertLeadToInvoice: (lead: Lead) => void;
   accessToken: string | null;
   userEmail: string | null;
   onRequestGoogleLogin: () => Promise<void>;
@@ -62,6 +148,17 @@ interface PendingEmailConfirmation {
   actionTitle: string;
 }
 
+function stripDashesClient(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/—/g, ', ')
+    .replace(/–/g, ' ')
+    .replace(/-/g, ' ')
+    .replace(/\s+,/g, ',')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
 export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
   leads,
   selectedLeadId,
@@ -71,7 +168,6 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
   activePersona,
   businessContext,
   selectedTemplate,
-  onConvertLeadToInvoice,
   accessToken,
   userEmail,
   onRequestGoogleLogin,
@@ -104,6 +200,13 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
   const [isSendingGmail, setIsSendingGmail] = useState(false);
   const [sendFeedback, setSendFeedback] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
+
+  // Writing Bot Tone & Multi-Lead Batch State
+  const [selectedTone, setSelectedTone] = useState<string>(WRITING_BOT_TONE_PRESETS[0]);
+  const [selectedBatchIds, setSelectedBatchIds] = useState<string[]>([]);
+  const [isBatchTailoring, setIsBatchTailoring] = useState(false);
+  const [isBatchSending, setIsBatchSending] = useState(false);
+  const [pendingBatchConfirm, setPendingBatchConfirm] = useState(false);
 
   // CSV Lead Upload
   const csvLeadInputRef = useRef<HTMLInputElement>(null);
@@ -318,6 +421,7 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
           businessContext,
           cadenceMode: selectedLead.cadenceMode,
           timedIntervalDays: selectedLead.timedIntervalDays,
+          selectedTone,
         }),
       });
       const data = await response.json();
@@ -333,8 +437,8 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
               return {
                 id: `step-${Date.now()}-${idx}`,
                 dayOffset: offset,
-                subject: st.subject || `Re: ${data.tailoredSubject}`,
-                body: st.body || '',
+                subject: stripDashesClient(st.subject || `Re: ${data.tailoredSubject}`),
+                body: stripDashesClient(st.body || ''),
                 status: 'scheduled' as const,
                 scheduledAt: new Date(Date.now() + offset * 86400000).toISOString(),
                 scheduledTimeLabel: st.scheduledTimeLabel || `Scheduled · Day +${offset}`,
@@ -344,16 +448,107 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
       onUpdateLead({
         ...selectedLead,
         status: selectedLead.status === 'Discovered' ? 'Tailored' : selectedLead.status,
-        tailoredSubject: data.tailoredSubject || selectedLead.tailoredSubject,
-        tailoredBody: data.tailoredBody || selectedLead.tailoredBody,
+        tailoredSubject: stripDashesClient(data.tailoredSubject || selectedLead.tailoredSubject),
+        tailoredBody: stripDashesClient(data.tailoredBody || selectedLead.tailoredBody),
         followUpSteps: updatedSteps,
       });
-      setSendFeedback(`Custom-tailored email & cadence generated for ${selectedLead.fullName}.`);
-      setTimeout(() => setSendFeedback(null), 3500);
+      setSendFeedback(`Custom tailored email generated for ${selectedLead.fullName} (${selectedTone.split('(')[0].trim()}).`);
+      setTimeout(() => setSendFeedback(null), 4000);
     } catch (err: any) {
       setSendError(err?.message || 'Could not tailor email.');
     } finally {
       setIsTailoring(false);
+    }
+  };
+
+  const handleBatchTailorSelected = async () => {
+    if (selectedBatchIds.length === 0) return;
+    setIsBatchTailoring(true);
+    setSendError(null);
+    try {
+      const res = await fetch('/api/email/tailor-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          leadIds: selectedBatchIds,
+          persona: activePersona,
+          businessContext,
+          selectedTone,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to batch tailor selected leads.');
+      }
+      if (data.state) {
+        onSyncState(data.state);
+      }
+      setSendFeedback(
+        `Batch tailored ${data.tailoredCount} leads using "${selectedTone.split('(')[0].trim()}" with zero dashes.`
+      );
+      setTimeout(() => setSendFeedback(null), 5000);
+    } catch (err: any) {
+      setSendError(err?.message || 'Error batch tailoring selected leads.');
+    } finally {
+      setIsBatchTailoring(false);
+    }
+  };
+
+  const initiateBatchGmailSend = async () => {
+    if (selectedBatchIds.length === 0) return;
+    setSendError(null);
+    if (!accessToken) {
+      await onRequestGoogleLogin();
+      return;
+    }
+    setPendingBatchConfirm(true);
+  };
+
+  const executeConfirmedBatchGmailSend = async () => {
+    if (selectedBatchIds.length === 0 || !accessToken) return;
+    setIsBatchSending(true);
+    setSendError(null);
+    try {
+      const batchLeads = leads.filter((l) => selectedBatchIds.includes(l.id));
+      const items = batchLeads.map((l) => ({
+        leadId: l.id,
+        to: l.email,
+        subject: stripDashesClient(l.tailoredSubject),
+        body: stripDashesClient(l.tailoredBody),
+        threadId: l.gmailThreadId,
+      }));
+
+      const res = await fetch('/api/gmail/send-batch', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          items,
+          senderName: activePersona?.name || userEmail || 'Joseph Toney',
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to send batch emails via Gmail.');
+      }
+
+      if (data.state) {
+        onSyncState(data.state);
+      }
+
+      setSendFeedback(
+        `Batch send complete: ${data.sentCount} of ${data.totalAttempted} emails sent via Gmail and marked as EMAILED.`
+      );
+      setPendingBatchConfirm(false);
+      setSelectedBatchIds([]);
+      setTimeout(() => setSendFeedback(null), 6000);
+    } catch (err: any) {
+      setSendError(err?.message || 'Error during batch Gmail send.');
+    } finally {
+      setIsBatchSending(false);
     }
   };
 
@@ -464,6 +659,7 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
           businessContext,
           cadenceMode: selectedLead.cadenceMode,
           timedIntervalDays: selectedLead.timedIntervalDays,
+          selectedTone,
         }),
       });
       const data = await response.json();
@@ -476,8 +672,8 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
         leadId: selectedLead.id,
         recipientName: selectedLead.fullName,
         to: selectedLead.email,
-        subject: data.replySubject || `Re: ${selectedLead.tailoredSubject}`,
-        body: data.replyBody,
+        subject: stripDashesClient(data.replySubject || `Re: ${selectedLead.tailoredSubject}`),
+        body: stripDashesClient(data.replyBody),
         threadId: selectedLead.gmailThreadId,
         isFollowUp: true,
         actionTitle: 'Confirm & Send Sales Q&A Reply via Gmail',
@@ -489,12 +685,171 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
     }
   };
 
-  const filteredLeads = leads.filter((l) =>
-    statusFilter === 'All' ? true : l.status === statusFilter
-  );
+  const isLeadEmailed = (l: Lead) =>
+    (l.metrics?.sentCount || 0) > 0 ||
+    (l.thread || []).some((m) => m.sender === 'outbound' || m.sender === 'autonomous_agent');
+
+  const repliedCount = leads.filter((l) => getLeadStatusInfo(l).key === 'replied').length;
+  const openedCount = leads.filter((l) => getLeadStatusInfo(l).key === 'opened').length;
+  const contactedCount = leads.filter((l) => getLeadStatusInfo(l).key === 'contacted').length;
+  const uncontactedCount = leads.filter((l) => getLeadStatusInfo(l).key === 'uncontacted').length;
+
+  const emailedLeadsCount = contactedCount + openedCount + repliedCount;
+  const unemailedLeadsCount = uncontactedCount;
+  const questionsCount = repliedCount;
+
+  const filteredLeads = leads.filter((l) => {
+    const statusInfo = getLeadStatusInfo(l);
+    if (statusFilter === 'All') return true;
+    if (statusFilter === 'Not Contacted' || statusFilter === 'Not Emailed') {
+      return statusInfo.key === 'uncontacted';
+    }
+    if (statusFilter === 'Contacted') {
+      return statusInfo.key === 'contacted';
+    }
+    if (statusFilter === 'Opened') {
+      return statusInfo.key === 'opened';
+    }
+    if (statusFilter === 'Replied' || statusFilter === 'Question Received') {
+      return statusInfo.key === 'replied';
+    }
+    if (statusFilter === 'Already Emailed') {
+      return isLeadEmailed(l);
+    }
+    return l.status === statusFilter;
+  });
+
+  const toggleLeadBatchSelection = (id: string) => {
+    setSelectedBatchIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const selectAllUnemailedLeads = () => {
+    setSelectedBatchIds(leads.filter((l) => getLeadStatusInfo(l).key === 'uncontacted').map((l) => l.id));
+  };
+
+  const selectAllFilteredLeads = () => {
+    setSelectedBatchIds(filteredLeads.map((l) => l.id));
+  };
+
+  const clearBatchSelection = () => {
+    setSelectedBatchIds([]);
+  };
+
+  const handleInsertOrResetSignature = () => {
+    if (!selectedLead) return;
+    const body = selectedLead.tailoredBody || '';
+    let newBody = body;
+    if (newBody.includes('Joseph Toney')) {
+      newBody = newBody.replace(/Joseph Toney[\s\S]*$/, JOSEPH_TONEY_SIGNATURE).trim();
+    } else {
+      newBody = `${newBody.trim()}\n\n${JOSEPH_TONEY_SIGNATURE}`;
+    }
+    onUpdateLead({
+      ...selectedLead,
+      tailoredBody: stripDashesClient(newBody),
+    });
+  };
+
+  const selectedBatchLeads = leads.filter((l) => selectedBatchIds.includes(l.id));
 
   return (
     <div className="space-y-6">
+      {/* Mandatory Batch Confirmation Modal for Sending Multiple Emails at Once via Gmail */}
+      {pendingBatchConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-batch-gmail-title"
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+        >
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-2xl w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div>
+                <h2
+                  id="confirm-batch-gmail-title"
+                  className="text-base font-bold text-slate-900 dark:text-white"
+                >
+                  Confirm &amp; Send {selectedBatchLeads.length} Outbound Emails via Gmail
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  This will dispatch {selectedBatchLeads.length} individual emails from your connected Gmail account ({userEmail || 'Authenticated User'}) with zero dashes and open tracking pixels.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingBatchConfirm(false)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="max-h-80 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg">
+              {selectedBatchLeads.map((item, idx) => (
+                <div key={item.id} className="p-3.5 bg-slate-50/70 dark:bg-slate-800/40 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {idx + 1}. {item.fullName} ({item.company}) &lt;{item.email}&gt;
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        isLeadEmailed(item)
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                          : 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300'
+                      }`}
+                    >
+                      {isLeadEmailed(item) ? `Already Emailed (${item.metrics.sentCount})` : 'Not Emailed Yet'}
+                    </span>
+                  </div>
+                  <p className="font-mono text-slate-700 dark:text-slate-300">
+                    Subject: {stripDashesClient(item.tailoredSubject)}
+                  </p>
+                  <p className="text-slate-600 dark:text-slate-400 line-clamp-3 whitespace-pre-line">
+                    {stripDashesClient(item.tailoredBody)}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            {sendError && (
+              <p className="text-xs text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded px-3 py-2">
+                {sendError}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingBatchConfirm(false)}
+                disabled={isBatchSending}
+                className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={executeConfirmedBatchGmailSend}
+                disabled={isBatchSending}
+                className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors"
+              >
+                {isBatchSending ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Sending {selectedBatchLeads.length} Emails via Gmail...
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-3.5 h-3.5" />
+                    Confirm &amp; Send All ({selectedBatchLeads.length}) Emails
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Mandatory User Confirmation Modal for Gmail Send Operations */}
       {pendingConfirm && (
         <div
@@ -537,6 +892,25 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
               </div>
               <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded border border-slate-200 dark:border-slate-700 max-h-56 overflow-y-auto whitespace-pre-line text-slate-800 dark:text-slate-200 leading-relaxed">
                 {pendingConfirm.body}
+              </div>
+
+              {/* Signature & Image Attachment Preview */}
+              <div className="p-2.5 bg-slate-100 dark:bg-slate-800 rounded border border-slate-200 dark:border-slate-700 space-y-1.5">
+                <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  Attached Joseph Toney Executive Signature Image &amp; Links
+                </span>
+                <div className="flex items-center gap-3">
+                  <img
+                    src="/assets/aistudio/photo_2026-11-07_16-34-57_cded5d31.jpg"
+                    alt="Signature preview"
+                    className="w-16 h-10 object-cover rounded border border-slate-300 dark:border-slate-600 shrink-0"
+                  />
+                  <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">Joseph Toney &bull; (317) 376 2110</span><br />
+                    BusinessForensics.tech &bull; Portfolio &bull; LinkedIn &bull; aetheris.technology@outlook.com
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -929,61 +1303,160 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
           {/* Left Roster Column */}
           <div className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
             <div className="p-4 border-b border-slate-200 dark:border-slate-800 space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Matched ICP Queue
-                </h2>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Matched ICP Queue
+                  </h2>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                      {repliedCount} Replied
+                    </span>
+                    <span aria-hidden="true">&bull;</span>
+                    <span className="font-semibold text-cyan-700 dark:text-cyan-400">
+                      {openedCount} Opened
+                    </span>
+                    <span aria-hidden="true">&bull;</span>
+                    <span className="font-semibold text-blue-700 dark:text-blue-400">
+                      {contactedCount} Contacted
+                    </span>
+                    <span aria-hidden="true">&bull;</span>
+                    <span className="font-semibold text-slate-600 dark:text-slate-400">
+                      {uncontactedCount} Not Contacted
+                    </span>
+                  </p>
+                </div>
                 <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                  {filteredLeads.length} leads
+                  {filteredLeads.length} shown
                 </span>
               </div>
 
+              {/* Visual Status Filter Tabs: All / Replied / Opened / Contacted / Not Contacted */}
               <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg overflow-x-auto">
-                {['All', 'Question Received', 'Active Sequence', 'Discovered', 'Converted'].map(
-                  (st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setStatusFilter(st)}
-                      className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                        statusFilter === st
-                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                      }`}
-                    >
-                      {st === 'Question Received' ? 'Questions' : st}
-                    </button>
-                  )
+                {[
+                  { id: 'All', label: `All (${leads.length})` },
+                  { id: 'Replied', label: `Replied (${repliedCount})` },
+                  { id: 'Opened', label: `Opened (${openedCount})` },
+                  { id: 'Contacted', label: `Contacted (${contactedCount})` },
+                  { id: 'Not Contacted', label: `Not Contacted (${uncontactedCount})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setStatusFilter(tab.id)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 ${
+                      statusFilter === tab.id
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs font-bold'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                  </button>
+                ))}
+              </div>
+
+              {/* Quick Multi-Lead Batch Selection Controls */}
+              <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={selectAllUnemailedLeads}
+                    className="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 font-medium transition-colors"
+                  >
+                    Select Uncontacted ({uncontactedCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={selectAllFilteredLeads}
+                    className="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 font-medium transition-colors"
+                  >
+                    Select Visible ({filteredLeads.length})
+                  </button>
+                </div>
+                {selectedBatchIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={clearBatchSelection}
+                    className="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 underline"
+                  >
+                    Clear ({selectedBatchIds.length})
+                  </button>
                 )}
               </div>
+
+              {/* Multi-Lead Batch Action Bar (Tailor Multiple or Send Multiple at Once) */}
+              {selectedBatchIds.length > 0 && (
+                <div className="p-3 bg-blue-950 text-white rounded-lg space-y-2.5 shadow-sm">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-blue-200">
+                      {selectedBatchIds.length} lead{selectedBatchIds.length === 1 ? '' : 's'} selected for batch action
+                    </span>
+                    <span className="font-mono text-[11px] text-emerald-300">
+                      Zero-Dash Enforced
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleBatchTailorSelected}
+                      disabled={isBatchTailoring || isBatchSending}
+                      className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white rounded-md transition-colors disabled:opacity-50"
+                    >
+                      {isBatchTailoring ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          Tailoring...
+                        </>
+                      ) : (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          Tailor ({selectedBatchIds.length})
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={initiateBatchGmailSend}
+                      disabled={isBatchSending || isBatchTailoring}
+                      className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white rounded-md transition-colors disabled:opacity-50"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      Send {selectedBatchIds.length} Now
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="divide-y divide-slate-100 dark:divide-slate-800/80 max-h-[680px] overflow-y-auto">
               {filteredLeads.map((lead) => {
                 const isSelected = lead.id === selectedLead?.id;
+                const isChecked = selectedBatchIds.includes(lead.id);
+                const statusInfo = getLeadStatusInfo(lead);
                 return (
-                  <button
+                  <div
                     key={lead.id}
-                    type="button"
-                    onClick={() => onSelectLead(lead.id)}
-                    className={`w-full text-left p-4 transition-colors flex items-start gap-3.5 ${
+                    className={`w-full text-left p-3.5 transition-colors flex items-start gap-3 ${
                       isSelected
                         ? 'bg-slate-900 dark:bg-blue-950/80 text-white'
                         : 'hover:bg-slate-50 dark:hover:bg-slate-800/50 text-slate-900 dark:text-slate-100'
                     }`}
                   >
-                    <div className="w-9 h-9 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center font-semibold text-xs shrink-0">
-                      <span>
-                        {lead.fullName
-                          .split(' ')
-                          .map((n) => n[0])
-                          .join('')
-                          .slice(0, 2)
-                          .toUpperCase()}
-                      </span>
+                    <div className="pt-1 shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => toggleLeadBatchSelection(lead.id)}
+                        aria-label={`Select ${lead.fullName} for batch email send`}
+                        className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      />
                     </div>
 
-                    <div className="min-w-0 flex-1 space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => onSelectLead(lead.id)}
+                      className="min-w-0 flex-1 text-left space-y-1.5"
+                    >
                       <div className="flex items-center justify-between gap-2">
                         <p
                           className={`text-sm font-semibold truncate ${
@@ -992,16 +1465,27 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
                         >
                           {lead.fullName}
                         </p>
+                        {/* High-Contrast Visual Status Pill: Replied / Opened / Contacted / Not Contacted */}
                         <span
-                          className={`text-[11px] font-mono tabular-nums shrink-0 px-2 py-0.5 rounded font-bold ${
+                          title={statusInfo.detail}
+                          className={`inline-flex items-center gap-1.5 text-[10px] font-mono tracking-wider shrink-0 px-2 py-0.5 rounded-full font-bold transition-all ${
                             isSelected
-                              ? 'bg-blue-800 text-blue-100'
-                              : lead.matchScore >= 80
-                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300'
-                              : 'bg-blue-100 text-blue-800 dark:bg-blue-950/80 dark:text-blue-300'
+                              ? statusInfo.key === 'replied'
+                                ? 'bg-emerald-500/30 text-emerald-100 border border-emerald-400/50'
+                                : statusInfo.key === 'opened'
+                                ? 'bg-cyan-500/30 text-cyan-100 border border-cyan-400/50'
+                                : statusInfo.key === 'contacted'
+                                ? 'bg-blue-500/30 text-blue-100 border border-blue-400/50'
+                                : 'bg-slate-700 text-slate-200 border border-slate-600'
+                              : statusInfo.pillClasses
                           }`}
                         >
-                          {lead.matchScore}/100 {lead.matchScore >= 80 ? 'Priority' : 'Qualified'}
+                          <span className={`w-1.5 h-1.5 rounded-full ${statusInfo.dotColor}`} />
+                          {statusInfo.key === 'replied' && <MessageSquare className="w-3 h-3" />}
+                          {statusInfo.key === 'opened' && <Eye className="w-3 h-3" />}
+                          {statusInfo.key === 'contacted' && <Send className="w-3 h-3" />}
+                          {statusInfo.key === 'uncontacted' && <Mail className="w-3 h-3" />}
+                          <span>{statusInfo.label}</span>
                         </span>
                       </div>
 
@@ -1014,24 +1498,20 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
                       </p>
 
                       <div
-                        className={`flex items-center gap-1.5 text-xs ${
+                        className={`flex flex-wrap items-center gap-1.5 text-[11px] ${
                           isSelected ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400'
                         }`}
                       >
-                        <span>{lead.status}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          {lead.cadenceMode === 'one_touch'
-                            ? '1-Touch Only'
-                            : `Timed (${lead.timedIntervalDays}d)`}
-                        </span>
-                        <span aria-hidden="true">·</span>
+                        <span className="font-mono">{lead.email}</span>
+                        <span aria-hidden="true">&bull;</span>
                         <span className="font-mono tabular-nums">
-                          {lead.metrics.opens} opens
+                          {lead.matchScore}/100 ICP
                         </span>
+                        <span aria-hidden="true">&bull;</span>
+                        <span className="italic">{statusInfo.detail}</span>
                       </div>
-                    </div>
-                  </button>
+                    </button>
+                  </div>
                 );
               })}
             </div>
@@ -1045,8 +1525,26 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      {/* High-Visibility Lifecycle Status Pill in Lead Detail Header */}
+                      {(() => {
+                        const sInfo = getLeadStatusInfo(selectedLead);
+                        return (
+                          <span
+                            title={sInfo.detail}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-mono text-xs font-bold ${sInfo.pillClasses}`}
+                          >
+                            <span className={`w-2 h-2 rounded-full ${sInfo.dotColor} animate-pulse`} />
+                            {sInfo.key === 'replied' && <MessageSquare className="w-3.5 h-3.5" />}
+                            {sInfo.key === 'opened' && <Eye className="w-3.5 h-3.5" />}
+                            {sInfo.key === 'contacted' && <Send className="w-3.5 h-3.5" />}
+                            {sInfo.key === 'uncontacted' && <Mail className="w-3.5 h-3.5" />}
+                            <span>STATUS: {sInfo.label.toUpperCase()}</span>
+                          </span>
+                        );
+                      })()}
+                      <span aria-hidden="true">&bull;</span>
                       <span className="font-medium text-blue-700 dark:text-blue-400">{selectedLead.matchType}</span>
-                      <span aria-hidden="true">·</span>
+                      <span aria-hidden="true">&bull;</span>
                       <input
                         type="email"
                         value={selectedLead.email}
@@ -1056,16 +1554,12 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
                         title="Edit recipient email address"
                         className="font-mono text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded border border-transparent focus:border-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none"
                       />
-                      <span aria-hidden="true">·</span>
+                      <span aria-hidden="true">&bull;</span>
                       <span>{selectedLead.location}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
-                        Est. Value ${selectedLead.metrics.dealValue.toLocaleString()}
-                      </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-                        {selectedLead.fullName} — {selectedLead.role} at {selectedLead.company}
+                        {selectedLead.fullName} · {selectedLead.role} at {selectedLead.company}
                       </h2>
                       <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded font-mono text-xs font-bold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                         <Award className="w-3.5 h-3.5" />
@@ -1074,13 +1568,19 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() => onConvertLeadToInvoice(selectedLead)}
-                      className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap"
+                      onClick={() => toggleLeadBatchSelection(selectedLead.id)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                        selectedBatchIds.includes(selectedLead.id)
+                          ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-300 dark:border-blue-800'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-200'
+                      }`}
                     >
-                      Create Invoice
+                      {selectedBatchIds.includes(selectedLead.id)
+                        ? 'Selected in Batch'
+                        : '+ Add to Batch Send'}
                     </button>
                     <button
                       type="button"
@@ -1133,11 +1633,11 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
                         Strategic Account Qualification (100-Point Model):
                       </span>
                       <span className="font-mono font-bold text-blue-800 dark:text-blue-300">
-                        {selectedLead.matchScore >= 80 ? '80–100 Priority Account' : '65–79 Discovery Account'}
+                        {selectedLead.matchScore >= 80 ? '80 to 100 Priority Account' : '65 to 79 Discovery Account'}
                       </span>
                     </div>
                     <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Recommended Offer: <strong>{selectedLead.metrics.dealValue >= 6500 ? 'Golden Diagnostic ($6,500)' : 'Intel Briefing ($99)'}</strong>
+                      Recommended Diagnostic: <strong>15 Minute Walkthrough / Operational Forensic Audit</strong>
                     </span>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-slate-600 dark:text-slate-300 pt-1 border-t border-blue-100/80 dark:border-blue-900/40">
@@ -1185,7 +1685,7 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
                     <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                      Follow-Up & Sales Q&A Mode Toggle
+                      Follow-Up &amp; Sales Q&amp;A Mode Toggle
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       Keep it a single one-time email or schedule timed follow-ups
@@ -1274,7 +1774,7 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
                         className="rounded border-slate-300 text-slate-900 focus:ring-slate-900"
                       />
                       <span className="text-slate-700 dark:text-slate-300 font-medium">
-                        Auto-Draft Sales Q&A Replies
+                        Auto-Draft Sales Q&amp;A Replies
                       </span>
                     </label>
                   </div>
@@ -1283,20 +1783,56 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
 
               {/* Custom-Tailored Outbound Email Composer */}
               <div className="p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-                    <Mail className="w-4 h-4 text-slate-600 dark:text-slate-400" />
-                    Custom-Tailored Outbound Message
-                  </h3>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-                    To: {selectedLead.fullName} &lt;{selectedLead.email}&gt;
-                  </span>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                      <Mail className="w-4 h-4 text-slate-600 dark:text-slate-400" />
+                      Custom-Tailored Outbound Message (Zero-Dash Rule Active)
+                    </h3>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+                      To: {selectedLead.fullName} &lt;{selectedLead.email}&gt;
+                    </span>
+                  </div>
+
+                  {/* Writing Bot Tone Selector & Zero-Dash Sanitizer */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <label className="text-xs font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                        Bot Tone:
+                      </label>
+                      <select
+                        value={selectedTone}
+                        onChange={(e) => setSelectedTone(e.target.value)}
+                        className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-blue-600 max-w-[260px]"
+                      >
+                        {WRITING_BOT_TONE_PRESETS.map((tone) => (
+                          <option key={tone} value={tone}>
+                            {tone}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateLead({
+                          ...selectedLead,
+                          tailoredSubject: stripDashesClient(selectedLead.tailoredSubject),
+                          tailoredBody: stripDashesClient(selectedLead.tailoredBody),
+                        })
+                      }
+                      title="Remove any hyphens or dashes from subject and body"
+                      className="px-2.5 py-1.5 text-xs font-medium bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-lg hover:bg-emerald-100 transition-colors whitespace-nowrap"
+                    >
+                      Strip Dashes
+                    </button>
+                  </div>
                 </div>
 
                 <div className="space-y-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Subject Line
+                      Subject Line (No dashes allowed)
                     </label>
                     <input
                       type="text"
@@ -1304,7 +1840,7 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
                       onChange={(e) =>
                         onUpdateLead({
                           ...selectedLead,
-                          tailoredSubject: e.target.value,
+                          tailoredSubject: stripDashesClient(e.target.value),
                         })
                       }
                       className="w-full px-3.5 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-lg focus:outline-none focus:border-slate-900 dark:focus:border-slate-400"
@@ -1313,19 +1849,109 @@ export const IcpOutboundView: React.FC<IcpOutboundViewProps> = ({
 
                   <div>
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Tailored Email Body (Open-tracking pixel embedded automatically on send)
+                      Tailored Email Body (Zero dashes · Open-tracking pixel embedded automatically on send)
                     </label>
                     <textarea
-                      rows={8}
+                      rows={10}
                       value={selectedLead.tailoredBody}
                       onChange={(e) =>
                         onUpdateLead({
                           ...selectedLead,
-                          tailoredBody: e.target.value,
+                          tailoredBody: stripDashesClient(e.target.value),
                         })
                       }
                       className="w-full p-3.5 text-sm leading-relaxed bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-lg focus:outline-none focus:border-slate-900 dark:focus:border-slate-400"
                     />
+                  </div>
+
+                  {/* Joseph Toney Executive Signature, Photo Banner & Verified Links */}
+                  <div className="p-4 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-xl space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <div className="w-11 h-11 rounded-lg overflow-hidden border border-slate-300 dark:border-slate-600 shrink-0 bg-slate-900 shadow-xs">
+                          <img
+                            src="/assets/aistudio/photo_2026-11-07_16-34-57_cded5d31.jpg"
+                            alt="Joseph Toney"
+                            className="w-full h-full object-cover object-top"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                              Joseph Toney
+                            </h4>
+                            <span className="text-[10px] font-mono font-semibold uppercase px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                              Aetheris Founder
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600 dark:text-slate-400">
+                            Founder, Aetheris Technology &bull;{' '}
+                            <a href="tel:3173762110" className="font-mono text-slate-800 dark:text-slate-200 hover:underline">
+                              (317) 376 2110
+                            </a>
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleInsertOrResetSignature}
+                        className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap self-start"
+                      >
+                        Insert / Reset Signature in Draft
+                      </button>
+                    </div>
+
+                    {/* High-Resolution Executive Signature Banner */}
+                    <div className="rounded-lg overflow-hidden border border-slate-300 dark:border-slate-700 shadow-xs bg-slate-950">
+                      <img
+                        src="/assets/aistudio/photo_2026-11-07_16-34-57_cded5d31.jpg"
+                        alt="Joseph Toney Executive Signature Banner"
+                        className="w-full max-h-44 object-cover object-center"
+                      />
+                    </div>
+
+                    {/* Verified Links Grid */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+                      <a
+                        href="https://businessforensics.tech"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400 hover:underline truncate"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        <span className="font-medium">BusinessForensics.tech</span>
+                      </a>
+                      <a
+                        href="https://josephtoneymsbaibm.com"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400 hover:underline truncate"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        <span className="font-medium">josephtoneymsbaibm.com (Portfolio)</span>
+                      </a>
+                      <a
+                        href="https://linkedin.com/in/thejosephtoney"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400 hover:underline truncate"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        <span className="font-medium">linkedin.com/in/thejosephtoney</span>
+                      </a>
+                      <a
+                        href="mailto:aetheris.technology@outlook.com"
+                        className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300 hover:underline truncate"
+                      >
+                        <Mail className="w-3.5 h-3.5 shrink-0 text-slate-500" />
+                        <span className="font-medium">aetheris.technology@outlook.com</span>
+                      </a>
+                    </div>
+
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 italic">
+                      * This executive image banner and clickable links are automatically attached in live HTML emails sent via Gmail.
+                    </p>
                   </div>
                 </div>
 

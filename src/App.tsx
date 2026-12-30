@@ -7,8 +7,6 @@ import React, { useEffect, useState } from 'react';
 import {
   BarChart3,
   Bell,
-  CheckCircle2,
-  CreditCard,
   FileText,
   LogOut,
   Moon,
@@ -21,7 +19,6 @@ import { User } from 'firebase/auth';
 import {
   BusinessContext,
   EmailTemplate,
-  InvoiceRecord,
   Lead,
   LiveNotification,
   PersonaProfile,
@@ -32,11 +29,10 @@ import { initAuth, googleSignIn, logout } from './services/googleAuth';
 import { PersonaTemplatesView } from './components/PersonaTemplatesView';
 import { IcpOutboundView } from './components/IcpOutboundView';
 import { PerformanceDashboardView } from './components/PerformanceDashboardView';
-import { BillingGatewaysView } from './components/BillingGatewaysView';
 import { LiveNotificationsView } from './components/LiveNotificationsView';
 import { TeamOperatorsModal } from './components/TeamOperatorsModal';
 
-type ActiveTab = 'persona' | 'outbound' | 'performance' | 'billing' | 'notifications';
+type ActiveTab = 'persona' | 'outbound' | 'performance' | 'notifications';
 
 const EMPTY_BUSINESS_CONTEXT: BusinessContext = {
   companyName: '',
@@ -88,15 +84,11 @@ export default function App() {
   );
   const [leads, setLeads] = useState<Lead[]>([]);
   const [selectedLeadId, setSelectedLeadId] = useState<string>('');
-  const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
   const [notifications, setNotifications] = useState<LiveNotification[]>([]);
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [showTeamModal, setShowTeamModal] = useState<boolean>(false);
   const [activeToast, setActiveToast] = useState<LiveNotification | null>(null);
   const [isSyncingGmail, setIsSyncingGmail] = useState<boolean>(false);
-
-  // Direct Checkout URL Modal Handler (?checkout_invoice=...)
-  const [checkoutInvoiceId, setCheckoutInvoiceId] = useState<string | null>(null);
 
   const applyServerState = (state: WorkspaceState) => {
     setBusinessContext(state.businessContext || EMPTY_BUSINESS_CONTEXT);
@@ -107,7 +99,6 @@ export default function App() {
     if (!selectedLeadId && state.leads?.[0]?.id) {
       setSelectedLeadId(state.leads[0].id);
     }
-    setInvoices(state.invoices || []);
     setNotifications(state.notifications || []);
     if (state.teamMembers) {
       setTeamMembers(state.teamMembers);
@@ -168,11 +159,6 @@ export default function App() {
       .then((r) => r.json())
       .then((data: WorkspaceState) => {
         applyServerState(data);
-        const params = new URLSearchParams(window.location.search);
-        const chk = params.get('checkout_invoice');
-        if (chk) {
-          setCheckoutInvoiceId(chk);
-        }
       })
       .catch((err) => console.error('Error loading workspace state:', err))
       .finally(() => setIsLoadingState(false));
@@ -305,10 +291,12 @@ export default function App() {
       const interpolatedSubject = tpl.subjectLine
         .replace(/\{\{firstName\}\}/g, firstName)
         .replace(/\{\{company\}\}/g, currentLead.company)
+        .replace(/\{\{companyDomain\}\}/g, currentLead.companyDomain || `${currentLead.company.toLowerCase().replace(/[^a-z0-9]/g, '')}.com`)
         .replace(/\{\{buyingSignal\}\}/g, currentLead.buyingSignal);
       const interpolatedBody = tpl.body
         .replace(/\{\{firstName\}\}/g, firstName)
         .replace(/\{\{company\}\}/g, currentLead.company)
+        .replace(/\{\{companyDomain\}\}/g, currentLead.companyDomain || `${currentLead.company.toLowerCase().replace(/[^a-z0-9]/g, '')}.com`)
         .replace(/\{\{buyingSignal\}\}/g, currentLead.buyingSignal);
 
       const nextLeads = leads.map((l) =>
@@ -333,100 +321,10 @@ export default function App() {
     persistWorkspaceState({ leads: next });
   };
 
-  const handleConvertLeadToInvoice = (lead: Lead) => {
-    const today = new Date();
-    const due = new Date(Date.now() + 14 * 86400000);
-    const newInv: InvoiceRecord = {
-      id: `inv-${Date.now()}`,
-      invoiceNumber: `INV-${Math.floor(1000 + Math.random() * 9000)}`,
-      leadId: lead.id,
-      clientName: lead.fullName,
-      company: lead.company,
-      email: lead.email,
-      planOrService: `${businessContext.productName || 'Solution'} Deployment`,
-      amount: lead.metrics.dealValue || 5000,
-      billingCycle: 'One-Time',
-      gateway: 'Stripe Express',
-      status: 'Pending Auto-Charge',
-      issuedDate: today.toLocaleDateString(),
-      dueDate: due.toLocaleDateString(),
-      autoRemind: true,
-    };
-    const nextInvoices = [newInv, ...invoices];
-    const nextLeads = leads.map((l) =>
-      l.id === lead.id ? { ...l, status: 'Converted' as const } : l
-    );
-    setInvoices(nextInvoices);
-    setLeads(nextLeads);
-    persistWorkspaceState({ invoices: nextInvoices, leads: nextLeads });
-    setActiveTab('billing');
-  };
-
   const unreadCount = notifications.filter((n) => n.unread).length;
-  const checkoutInvoice = invoices.find((i) => i.id === checkoutInvoiceId) || null;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAFAFA] dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-16 md:pb-0 transition-colors">
-      {/* Direct Invoice Checkout Modal when opened via Checkout Link */}
-      {checkoutInvoice && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 backdrop-blur-xs"
-        >
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-md w-full p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-              <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">{checkoutInvoice.gateway}</p>
-                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                  Invoice {checkoutInvoice.invoiceNumber}
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCheckoutInvoiceId(null)}
-                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="space-y-2 text-xs">
-              <p className="text-slate-600 dark:text-slate-300">
-                Billed to: <strong className="text-slate-900 dark:text-white">{checkoutInvoice.clientName}</strong> ({checkoutInvoice.company})
-              </p>
-              <p className="text-slate-600 dark:text-slate-300">
-                Scope: <strong className="text-slate-900 dark:text-white">{checkoutInvoice.planOrService}</strong>
-              </p>
-              <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white pt-2">
-                ${checkoutInvoice.amount.toLocaleString()}.00
-              </p>
-            </div>
-            {checkoutInvoice.status === 'Paid' ? (
-              <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 p-3 rounded-lg border border-emerald-200 dark:border-emerald-800/40">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Settled ({checkoutInvoice.transactionRef})</span>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={async () => {
-                  const res = await fetch(
-                    `/api/invoices/${encodeURIComponent(checkoutInvoice.id)}/pay`,
-                    { method: 'POST' }
-                  );
-                  const data = await res.json();
-                  if (res.ok && data.state) {
-                    applyServerState(data.state);
-                  }
-                }}
-                className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm"
-              >
-                Authorize & Pay ${checkoutInvoice.amount.toLocaleString()}.00
-              </button>
-            )}
-          </div>
-        </div>
-      )}
 
       {/* Team Operators & Connection Management Modal */}
       <TeamOperatorsModal
@@ -485,17 +383,6 @@ export default function App() {
             }`}
           >
             Performance
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('billing')}
-            className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
-              activeTab === 'billing'
-                ? 'border-slate-900 dark:border-white text-slate-900 dark:text-white font-semibold'
-                : 'border-transparent hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            Billing & Gateways
           </button>
           <button
             type="button"
@@ -678,7 +565,6 @@ export default function App() {
                 activePersona={activePersona}
                 businessContext={businessContext}
                 selectedTemplate={selectedTemplate}
-                onConvertLeadToInvoice={handleConvertLeadToInvoice}
                 accessToken={accessToken}
                 userEmail={user?.email || null}
                 onRequestGoogleLogin={handleGoogleLogin}
@@ -690,27 +576,10 @@ export default function App() {
               <PerformanceDashboardView
                 leads={leads}
                 templates={templates}
-                invoices={invoices}
                 onInspectLead={(id) => {
                   setSelectedLeadId(id);
                   setActiveTab('outbound');
                 }}
-              />
-            )}
-
-            {activeTab === 'billing' && (
-              <BillingGatewaysView
-                invoices={invoices}
-                leads={leads}
-                onCreateInvoice={(inv) => {
-                  const next = [inv, ...invoices];
-                  setInvoices(next);
-                  persistWorkspaceState({ invoices: next });
-                }}
-                onSyncState={applyServerState}
-                accessToken={accessToken}
-                userEmail={user?.email || null}
-                onRequestGoogleLogin={handleGoogleLogin}
               />
             )}
 
@@ -742,7 +611,7 @@ export default function App() {
       {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Mobile Navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 grid grid-cols-5 h-14 transition-colors"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 grid grid-cols-4 h-14 transition-colors"
       >
         <button
           type="button"
@@ -779,18 +648,6 @@ export default function App() {
         >
           <BarChart3 className="w-4 h-4" />
           <span>Metrics</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('billing')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
-            activeTab === 'billing'
-              ? 'text-slate-900 dark:text-white font-semibold'
-              : 'text-slate-500 dark:text-slate-400'
-          }`}
-        >
-          <CreditCard className="w-4 h-4" />
-          <span>Billing</span>
         </button>
         <button
           type="button"

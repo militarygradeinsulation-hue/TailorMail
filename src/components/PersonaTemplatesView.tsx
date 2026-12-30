@@ -2,8 +2,10 @@ import React, { useRef, useState } from 'react';
 import {
   Check,
   Copy,
+  ExternalLink,
   FileText,
   Loader2,
+  Mail,
   Plus,
   RefreshCw,
   Send,
@@ -30,13 +32,21 @@ interface PersonaTemplatesViewProps {
   onUpdateBusinessContext: (ctx: BusinessContext) => void;
 }
 
-const ARCHETYPE_PRESETS = [
-  'INTJ · Direct Technical Founder (Zero Fluff, Evidence-First)',
+export const WRITING_BOT_TONE_PRESETS = [
+  'Noblesville Neighbor & Direct Peer (No Pitch, Permission Based, Zero Dashes)',
+  'Forensic Systems Auditor (Evidence First, Conversion & Intake Gaps)',
+  'Executive Mindprint Adviser (CPA & Partner Prep, High Stakes Dossier)',
+  'Industrial Spec to Quote Diagnostician (OEM & Engineering Drop Off)',
+  'Unvarnished Challenging Peer (Blunt Cost of Inaction & Bandwidth Drag)',
+  'Warm Local Operator (Coffee Chat & 15 Minute Walkthrough)',
+  'Concise 4 Sentence Executive Note (Ultra Brief Mobile Read)',
+  'Empathetic Problem Solver (Low Pressure, Curious Diagnostic)',
+  'INTJ · Direct Technical Founder (Zero Fluff, Evidence First)',
   'ENTJ · Executive Challenger (ROI & Benchmark Driven)',
-  'ENFJ · Consultative Partner (Warm, Collaborative, Strategic)',
-  'ISTP · Pragmatic Field Engineer (Spec-Heavy, Concise)',
   'Custom Uploaded Personal Type',
 ];
+
+const ARCHETYPE_PRESETS = WRITING_BOT_TONE_PRESETS;
 
 export const PersonaTemplatesView: React.FC<PersonaTemplatesViewProps> = ({
   personas,
@@ -164,8 +174,9 @@ export const PersonaTemplatesView: React.FC<PersonaTemplatesViewProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          personaName: personaName.trim() || 'Primary Operator Voice',
+          personaName: personaName.trim() || 'Joseph Toney',
           archetype,
+          selectedTone: archetype,
           rawSample,
           sourceFileName: sourceFileName || 'uploaded_sample.txt',
           businessContext,
@@ -508,6 +519,62 @@ export const PersonaTemplatesView: React.FC<PersonaTemplatesViewProps> = ({
                 <p className="text-slate-500 dark:text-slate-400 pt-1">
                   {(activePersona.linguisticSignature.vocabularyTraits || []).join(' · ')}
                 </p>
+              </div>
+
+              {/* Joseph Toney Executive Photo Signature Card & Links */}
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    Executive Email Signature &amp; Image
+                  </span>
+                  <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">Active</span>
+                </div>
+                <div className="rounded-lg overflow-hidden border border-slate-300 dark:border-slate-700 bg-slate-950">
+                  <img
+                    src="/assets/aistudio/photo_2026-11-07_16-34-57_cded5d31.jpg"
+                    alt="Joseph Toney Executive Signature"
+                    className="w-full max-h-36 object-cover object-center"
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-1.5 text-xs">
+                  <a
+                    href="https://businessforensics.tech"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                    <span>BusinessForensics.tech</span>
+                  </a>
+                  <a
+                    href="https://josephtoneymsbaibm.com"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                    <span>josephtoneymsbaibm.com (Portfolio)</span>
+                  </a>
+                  <a
+                    href="https://linkedin.com/in/thejosephtoney"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                    <span>linkedin.com/in/thejosephtoney</span>
+                  </a>
+                  <a
+                    href="mailto:aetheris.technology@outlook.com"
+                    className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300 hover:underline"
+                  >
+                    <Mail className="w-3 h-3 shrink-0 text-slate-500" />
+                    <span>Email: aetheris.technology@outlook.com</span>
+                  </a>
+                  <span className="font-mono text-slate-800 dark:text-slate-200 text-xs">
+                    Phone: (317) 376 2110
+                  </span>
+                </div>
               </div>
             </div>
           )}
